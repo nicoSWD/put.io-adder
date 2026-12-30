@@ -99,6 +99,29 @@ fn is_our_bundle(reported: Option<&str>) -> bool {
     reported.is_some_and(|id| id.eq_ignore_ascii_case(BUNDLE_ID))
 }
 
+/// What to tell the user when Launch Services refused a change and it did not take. `magnet` and
+/// `torrent` are the codes of the two calls; `after` is what the system reports once both were made.
+/// `None` when there is nothing to complain about.
+fn mac_refusal(after: Status, magnet: i32, torrent: i32) -> Option<String> {
+    let magnet_refused = magnet != 0 && !after.magnet;
+    let torrent_refused = torrent != 0 && !after.torrent;
+    let mut refused = Vec::new();
+    if magnet_refused {
+        refused.push(format!("magnet links (error {magnet})"));
+    }
+    if torrent_refused {
+        refused.push(format!(".torrent files (error {torrent})"));
+    }
+    if refused.is_empty() {
+        return None;
+    }
+    let mut message = format!("macOS refused the change for {}.", refused.join(" and "));
+    if torrent_refused {
+        message.push_str(" In Finder: Get Info on a .torrent file, Open with, Change All.");
+    }
+    Some(message)
+}
+
 // ---- Linux --------------------------------------------------------------------------------------
 
 const MIME_MAGNET: &str = "x-scheme-handler/magnet";
@@ -390,7 +413,7 @@ mod imp {
     use objc2::rc::Retained;
     use objc2_foundation::NSString;
 
-    use super::{BUNDLE_ID, Status, current_exe, is_our_bundle, mac_problem};
+    use super::{BUNDLE_ID, Status, current_exe, is_our_bundle, mac_problem, mac_refusal};
 
     /// Every role (viewer, editor, …): the app takes over opening the file type, not just one role.
     const ROLES_ALL: u32 = 0xFFFF_FFFF;
@@ -481,12 +504,13 @@ mod imp {
                 LSSetDefaultRoleHandlerForContentType(ptr(&torrent_type), ROLES_ALL, ptr(&id)),
             )
         };
-        if magnet != 0 || torrent != 0 {
-            return Err(format!(
-                "macOS refused the change (codes {magnet} and {torrent})"
-            ));
+        // One call can fail while the other works, and a failed call may leave things as we want them
+        // already: what the system now reports decides.
+        let after = status()?;
+        match mac_refusal(after, magnet, torrent) {
+            Some(message) => Err(message),
+            None => Ok(after),
         }
-        status()
     }
 }
 
@@ -642,6 +666,34 @@ mod tests {
         assert!(!is_our_bundle(Some("org.qbittorrent.qBittorrent")));
         assert!(!is_our_bundle(Some("es.nico.putio-adder.evil")));
         assert!(!is_our_bundle(None));
+    }
+
+    #[test]
+    fn a_refusal_names_only_what_did_not_take() {
+        let status = |magnet, torrent| Status { magnet, torrent };
+        assert_eq!(mac_refusal(status(true, true), 0, 0), None);
+        assert_eq!(
+            mac_refusal(status(true, true), 0, -54),
+            None,
+            "already ours"
+        );
+        assert_eq!(mac_refusal(status(false, false), 0, 0), None, "not refused");
+        let torrent = mac_refusal(status(true, false), 0, -54).unwrap();
+        assert!(torrent.contains(".torrent files (error -54)"), "{torrent}");
+        assert!(torrent.contains("Change All"), "{torrent}");
+        assert!(!torrent.contains("magnet"), "{torrent}");
+        let magnet = mac_refusal(status(false, true), -54, 0).unwrap();
+        assert!(magnet.contains("magnet links (error -54)"), "{magnet}");
+        assert!(!magnet.contains("Finder"), "{magnet}");
+    }
+
+    #[test]
+    fn the_mac_bundle_declares_the_torrent_type() {
+        let script = include_str!("../../../tools/bundle-macos.sh");
+        assert!(script.contains("<key>UTImportedTypeDeclarations</key>"));
+        assert!(script.contains(
+            "<key>LSItemContentTypes</key><array><string>org.bittorrent.torrent</string></array>"
+        ));
     }
 
     // ---- Linux --------------------------------------------------------------------------------

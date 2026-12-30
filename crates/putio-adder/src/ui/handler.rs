@@ -92,8 +92,12 @@ fn body(ui: &mut egui::Ui, locale: Locale) -> Option<Choice> {
 
 #[cfg(test)]
 mod tests {
+    use putio_core::settings::ThemeChoice;
+
     use super::*;
+    use crate::ui::WIDTH;
     use crate::ui::test_support::rendered_text;
+    use crate::window::PROMPT_HEIGHT;
 
     fn has(text: &[String], wanted: &str) -> bool {
         text.iter().any(|s| s == wanted)
@@ -115,6 +119,34 @@ mod tests {
         );
         for answer in ["Yes, make it the default", "Not now", "Don't ask again"] {
             assert!(has(&text, answer), "{answer}");
+        }
+    }
+
+    #[test]
+    fn the_whole_card_fits_the_window_made_for_it() {
+        for locale in [Locale::En, Locale::De, Locale::Es] {
+            let ctx = egui::Context::default();
+            theme::apply(&ctx, ThemeChoice::Light);
+            let mut height = 0.0;
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(WIDTH, PROMPT_HEIGHT),
+                    )),
+                    ..Default::default()
+                };
+                let output = ctx.run_ui(input, |ui| {
+                    let (frame, _) = widgets::dialog_frame();
+                    let card = frame.show(ui, |ui| {
+                        ui.set_width(CONTENT_WIDTH);
+                        body(ui, locale);
+                    });
+                    height = card.response.rect.height();
+                });
+                output.drop_without_applying_deltas();
+            }
+            assert!(height <= PROMPT_HEIGHT, "{locale:?}: {height}");
         }
     }
 
