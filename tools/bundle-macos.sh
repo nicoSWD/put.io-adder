@@ -72,7 +72,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>LSHandlerRank</key><string>Alternate</string>
   </dict></array>
   <!-- macOS has no type of its own for .torrent files. Without a declaration, a Mac with no torrent
-       client only has a made-up ("dyn.") type, which Launch Services may refuse a default app for. -->
+       client only has a made-up ("dyn.") type, which Launch Services refuses a default app for (code -50). -->
   <key>UTImportedTypeDeclarations</key>
   <array><dict>
     <key>UTTypeIdentifier</key><string>org.bittorrent.torrent</string>

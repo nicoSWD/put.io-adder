@@ -47,7 +47,7 @@ A development build, and on macOS an app outside a `.app` bundle (or one that is
 
 | System | Read | Write | Limits |
 |---|---|---|---|
-| macOS | `LSCopyDefaultHandlerForURLScheme("magnet")` and `LSCopyDefaultRoleHandlerForContentType` for the `.torrent` type | `LSSetDefaultHandlerForURLScheme`, `LSSetDefaultRoleHandlerForContentType` | `.torrent` has no system type, so the bundle declares `org.bittorrent.torrent` (without it, a Mac with no torrent client has only a dynamic type). The calls are deprecated by Apple but still work; macOS may ask the user to confirm. |
+| macOS | `LSCopyDefaultHandlerForURLScheme("magnet")` and `LSCopyDefaultRoleHandlerForContentType` for the `.torrent` type | `LSSetDefaultHandlerForURLScheme`, `LSSetDefaultRoleHandlerForContentType` | `.torrent` has no system type, so the bundle declares `org.bittorrent.torrent` (without it, a Mac with no torrent client has only a dynamic type). The calls are deprecated by Apple but still work; macOS may ask the user to confirm. A change shows up a few seconds late, so the app keeps reading for up to 8 s before it reports the result. |
 | Linux | `xdg-mime query default` | writes `~/.local/share/applications/es.nico.putio-adder.desktop` (the packaged entry with an absolute, escaped `Exec`), then `xdg-mime default` | needs `xdg-mime`; otherwise the app says so and offers nothing |
 | Windows | per-user registry via `reg.exe`, including the user's own choice (`UserChoice`) | the same ProgIDs and Capabilities the installer writes, plus the classic `magnet` and `.torrent` keys when the user has made no choice of their own | Windows protects the user's choice: if another app was picked, the app opens *Settings → Default apps* and says so |
 

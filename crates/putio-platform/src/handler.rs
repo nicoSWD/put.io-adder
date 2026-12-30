@@ -20,6 +20,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use putio_core::handler::{Check, Status};
 
@@ -120,6 +121,31 @@ fn mac_refusal(after: Status, magnet: i32, torrent: i32) -> Option<String> {
         message.push_str(" In Finder: Get Info on a .torrent file, Open with, Change All.");
     }
     Some(message)
+}
+
+/// How often, and how many times, to look again for a change Launch Services accepted.
+const SETTLE_PAUSE: Duration = Duration::from_millis(100);
+const SETTLE_TRIES: u32 = 80;
+
+/// Launch Services applies a change a moment after the call returns, and until then even the calling
+/// process is told the old handler (seen on macOS 27: up to 3 s). So: read until every change that
+/// was accepted (code 0) shows, pausing in between, at most `tries` times.
+fn settled_status(
+    magnet: i32,
+    torrent: i32,
+    tries: u32,
+    mut read: impl FnMut() -> Result<Status, String>,
+    mut pause: impl FnMut(),
+) -> Result<Status, String> {
+    let mut now = read()?;
+    for _ in 0..tries {
+        if (magnet != 0 || now.magnet) && (torrent != 0 || now.torrent) {
+            break;
+        }
+        pause();
+        now = read()?;
+    }
+    Ok(now)
 }
 
 // ---- Linux --------------------------------------------------------------------------------------
@@ -413,7 +439,10 @@ mod imp {
     use objc2::rc::Retained;
     use objc2_foundation::NSString;
 
-    use super::{BUNDLE_ID, Status, current_exe, is_our_bundle, mac_problem, mac_refusal};
+    use super::{
+        BUNDLE_ID, SETTLE_PAUSE, SETTLE_TRIES, Status, current_exe, is_our_bundle, mac_problem,
+        mac_refusal, settled_status,
+    };
 
     /// Every role (viewer, editor, …): the app takes over opening the file type, not just one role.
     const ROLES_ALL: u32 = 0xFFFF_FFFF;
@@ -506,7 +535,9 @@ mod imp {
         };
         // One call can fail while the other works, and a failed call may leave things as we want them
         // already: what the system now reports decides.
-        let after = status()?;
+        let after = settled_status(magnet, torrent, SETTLE_TRIES, status, || {
+            std::thread::sleep(SETTLE_PAUSE);
+        })?;
         match mac_refusal(after, magnet, torrent) {
             Some(message) => Err(message),
             None => Ok(after),
@@ -685,6 +716,43 @@ mod tests {
         let magnet = mac_refusal(status(false, true), -54, 0).unwrap();
         assert!(magnet.contains("magnet links (error -54)"), "{magnet}");
         assert!(!magnet.contains("Finder"), "{magnet}");
+    }
+
+    #[test]
+    fn an_accepted_change_is_waited_for_and_a_refused_one_is_not() {
+        let status = |magnet, torrent| Status { magnet, torrent };
+        // Read `answers` in turn (the last one from then on) and count the pauses.
+        let settle = |magnet, torrent, answers: &[Status]| {
+            let mut reads = 0;
+            let mut pauses = 0;
+            let after = settled_status(
+                magnet,
+                torrent,
+                5,
+                || {
+                    reads += 1;
+                    Ok(answers[(reads - 1).min(answers.len() - 1)])
+                },
+                || pauses += 1,
+            )
+            .unwrap();
+            (after, pauses)
+        };
+        let (none, magnet_only, both) = (
+            status(false, false),
+            status(true, false),
+            status(true, true),
+        );
+        assert_eq!(settle(0, 0, &[both]), (both, 0), "nothing to wait for");
+        assert_eq!(settle(0, 0, &[none, magnet_only, both]), (both, 2));
+        assert_eq!(
+            settle(0, -54, &[none, magnet_only]),
+            (magnet_only, 1),
+            "a refused change will not come"
+        );
+        assert_eq!(settle(-54, -50, &[none]), (none, 0));
+        assert_eq!(settle(0, 0, &[none]), (none, 5), "gives up");
+        assert!(settled_status(0, 0, 5, || Err("no".to_owned()), || ()).is_err());
     }
 
     #[test]
