@@ -23,7 +23,8 @@ eframe = { version = "0.38.0", default-features = false, features = [
     "x11",
 ] }
 egui-wgpu = { version = "0.38.0", default-features = false }
-wgpu = { version = "31.0.1", features = ["metal"] }
+# The version egui-wgpu draws with: a newer one is a second copy, and `metal` would switch on in it.
+wgpu = { version = "30.0.1", features = ["metal"] }
 # eframe's default `winit/default`: winit with its default features.
 winit = "0.30.13"
 egui_extras = { version = "0.38.0", default-features = false, features = ["image"] }

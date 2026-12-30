@@ -216,6 +216,14 @@ fn open_keychain() -> (Arc<dyn SecretStore>, bool) {
 mod tests {
     use super::*;
 
+    /// With two copies of `wgpu`, our `metal` feature switches on in the one nothing draws with, and
+    /// the app panics as it opens its window. No other test opens one.
+    #[test]
+    fn there_is_only_one_wgpu() {
+        let lock = include_str!("../../../Cargo.lock").replace("\r\n", "\n");
+        assert_eq!(lock.matches("name = \"wgpu\"\n").count(), 1);
+    }
+
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(ToString::to_string).collect()
     }
