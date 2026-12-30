@@ -175,13 +175,15 @@ fn status_row(ui: &mut egui::Ui, app: &mut App, origin: Pos2, width: f32) {
     );
     // Painted text is invisible to a screen reader: name the whole row, whichever way it is drawn.
     let status = app.state.status_text(now);
-    ui.interact(area, egui::Id::unique("status-row"), Sense::hover())
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &status));
+    let row = ui.interact(area, egui::Id::unique("status-row"), Sense::hover());
+    row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &status));
     if matches!(app.state.status(now), Msg::Summary { .. }) {
         // The standing message is the transfers summary: show it as chips.
         super::summary::show(ui, app, area);
     } else {
-        // A notice ("Added!", an error, a sign-in step) takes the row over for a few seconds.
+        // A notice ("Added!", an error, a sign-in step) takes the row over for a few seconds. A long
+        // one is cut off at the quota pill, so the whole of it is on hover.
+        row.on_hover_text(&status);
         ui.painter().with_clip_rect(area).text(
             Pos2::new(area.left(), strip.center().y),
             Align2::LEFT_CENTER,

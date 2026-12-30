@@ -288,7 +288,7 @@ impl App {
                 torrent: false,
             },
         ));
-        self.state.handler_prompt = view == "default-app";
+        self.state.handler_prompt = matches!(view, "default-app" | "collapsed-default-app");
         if view == "folders" {
             self.ui.folders = crate::ui::prefs::FolderPicker::demo();
         }
@@ -876,6 +876,8 @@ impl App {
             Mode::Login
         } else if self.state.transfers_expanded {
             Mode::List
+        } else if self.state.handler_prompt {
+            Mode::Prompt
         } else if let Some((update_row, signed_in)) = ui::menu::window_room(self) {
             // The menu is drawn inside the window, which has no room for it while collapsed.
             Mode::Menu {

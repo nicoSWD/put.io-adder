@@ -18,6 +18,8 @@ pub(crate) const COLLAPSED_HEIGHT: f32 = TOP_HEIGHT + STRIP_HEIGHT + COLLAPSED_M
 pub(crate) const LOGIN_HEIGHT: f32 = 600.0;
 /// Tall enough for every section of Preferences without scrolling.
 pub(crate) const PREFS_HEIGHT: f32 = 812.0;
+/// The "make this your default app?" question over the collapsed window, which is too short for it.
+pub(crate) const PROMPT_HEIGHT: f32 = 300.0;
 /// The height of the open list until the user picks another.
 pub(crate) const DEFAULT_LIST_HEIGHT: f32 = 600.0;
 
@@ -49,6 +51,8 @@ pub(crate) enum Mode {
     /// The "..." menu is open over the collapsed window, which is too short to hold it. The flags say
     /// whether the menu has the new-version row, and whether the user is signed in (Friends, Sign out).
     Menu { update_row: bool, signed_in: bool },
+    /// The default-app question is up over the collapsed window: a fixed height.
+    Prompt,
     /// The transfers list: the user's height, which they can change.
     List,
 }
@@ -59,6 +63,7 @@ impl Mode {
             Self::Collapsed => COLLAPSED_HEIGHT,
             Self::Login => LOGIN_HEIGHT,
             Self::Prefs => PREFS_HEIGHT,
+            Self::Prompt => PROMPT_HEIGHT,
             Self::Menu {
                 update_row,
                 signed_in,
@@ -475,6 +480,7 @@ mod tests {
             Mode::Collapsed,
             Mode::Login,
             Mode::Prefs,
+            Mode::Prompt,
             Mode::Menu {
                 update_row: true,
                 signed_in: true,

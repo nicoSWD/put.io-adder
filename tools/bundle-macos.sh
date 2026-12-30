@@ -67,8 +67,22 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <array><dict>
     <key>CFBundleTypeName</key><string>BitTorrent Document</string>
     <key>CFBundleTypeExtensions</key><array><string>torrent</string></array>
+    <key>LSItemContentTypes</key><array><string>org.bittorrent.torrent</string></array>
     <key>CFBundleTypeRole</key><string>Viewer</string>
     <key>LSHandlerRank</key><string>Alternate</string>
+  </dict></array>
+  <!-- macOS has no type of its own for .torrent files. Without a declaration, a Mac with no torrent
+       client only has a made-up ("dyn.") type, which Launch Services refuses a default app for (code -50). -->
+  <key>UTImportedTypeDeclarations</key>
+  <array><dict>
+    <key>UTTypeIdentifier</key><string>org.bittorrent.torrent</string>
+    <key>UTTypeDescription</key><string>BitTorrent Document</string>
+    <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+    <key>UTTypeTagSpecification</key>
+    <dict>
+      <key>public.filename-extension</key><array><string>torrent</string></array>
+      <key>public.mime-type</key><string>application/x-bittorrent</string>
+    </dict>
   </dict></array>
 </dict>
 </plist>

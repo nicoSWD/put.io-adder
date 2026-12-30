@@ -20,6 +20,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use putio_core::handler::{Check, Status};
 
@@ -97,6 +98,54 @@ fn mac_problem(exe: &Path) -> Option<String> {
 /// Whether a bundle id reported by Launch Services is this app's (the system may change the case).
 fn is_our_bundle(reported: Option<&str>) -> bool {
     reported.is_some_and(|id| id.eq_ignore_ascii_case(BUNDLE_ID))
+}
+
+/// What to tell the user when Launch Services refused a change and it did not take. `magnet` and
+/// `torrent` are the codes of the two calls; `after` is what the system reports once both were made.
+/// `None` when there is nothing to complain about.
+fn mac_refusal(after: Status, magnet: i32, torrent: i32) -> Option<String> {
+    let magnet_refused = magnet != 0 && !after.magnet;
+    let torrent_refused = torrent != 0 && !after.torrent;
+    let mut refused = Vec::new();
+    if magnet_refused {
+        refused.push(format!("magnet links (error {magnet})"));
+    }
+    if torrent_refused {
+        refused.push(format!(".torrent files (error {torrent})"));
+    }
+    if refused.is_empty() {
+        return None;
+    }
+    let mut message = format!("macOS refused the change for {}.", refused.join(" and "));
+    if torrent_refused {
+        message.push_str(" In Finder: Get Info on a .torrent file, Open with, Change All.");
+    }
+    Some(message)
+}
+
+/// How often, and how many times, to look again for a change Launch Services accepted.
+const SETTLE_PAUSE: Duration = Duration::from_millis(100);
+const SETTLE_TRIES: u32 = 80;
+
+/// Launch Services applies a change a moment after the call returns, and until then even the calling
+/// process is told the old handler (seen on macOS 27: up to 3 s). So: read until every change that
+/// was accepted (code 0) shows, pausing in between, at most `tries` times.
+fn settled_status(
+    magnet: i32,
+    torrent: i32,
+    tries: u32,
+    mut read: impl FnMut() -> Result<Status, String>,
+    mut pause: impl FnMut(),
+) -> Result<Status, String> {
+    let mut now = read()?;
+    for _ in 0..tries {
+        if (magnet != 0 || now.magnet) && (torrent != 0 || now.torrent) {
+            break;
+        }
+        pause();
+        now = read()?;
+    }
+    Ok(now)
 }
 
 // ---- Linux --------------------------------------------------------------------------------------
@@ -390,7 +439,10 @@ mod imp {
     use objc2::rc::Retained;
     use objc2_foundation::NSString;
 
-    use super::{BUNDLE_ID, Status, current_exe, is_our_bundle, mac_problem};
+    use super::{
+        BUNDLE_ID, SETTLE_PAUSE, SETTLE_TRIES, Status, current_exe, is_our_bundle, mac_problem,
+        mac_refusal, settled_status,
+    };
 
     /// Every role (viewer, editor, …): the app takes over opening the file type, not just one role.
     const ROLES_ALL: u32 = 0xFFFF_FFFF;
@@ -481,12 +533,15 @@ mod imp {
                 LSSetDefaultRoleHandlerForContentType(ptr(&torrent_type), ROLES_ALL, ptr(&id)),
             )
         };
-        if magnet != 0 || torrent != 0 {
-            return Err(format!(
-                "macOS refused the change (codes {magnet} and {torrent})"
-            ));
+        // One call can fail while the other works, and a failed call may leave things as we want them
+        // already: what the system now reports decides.
+        let after = settled_status(magnet, torrent, SETTLE_TRIES, status, || {
+            std::thread::sleep(SETTLE_PAUSE);
+        })?;
+        match mac_refusal(after, magnet, torrent) {
+            Some(message) => Err(message),
+            None => Ok(after),
         }
-        status()
     }
 }
 
@@ -642,6 +697,71 @@ mod tests {
         assert!(!is_our_bundle(Some("org.qbittorrent.qBittorrent")));
         assert!(!is_our_bundle(Some("es.nico.putio-adder.evil")));
         assert!(!is_our_bundle(None));
+    }
+
+    #[test]
+    fn a_refusal_names_only_what_did_not_take() {
+        let status = |magnet, torrent| Status { magnet, torrent };
+        assert_eq!(mac_refusal(status(true, true), 0, 0), None);
+        assert_eq!(
+            mac_refusal(status(true, true), 0, -54),
+            None,
+            "already ours"
+        );
+        assert_eq!(mac_refusal(status(false, false), 0, 0), None, "not refused");
+        let torrent = mac_refusal(status(true, false), 0, -54).unwrap();
+        assert!(torrent.contains(".torrent files (error -54)"), "{torrent}");
+        assert!(torrent.contains("Change All"), "{torrent}");
+        assert!(!torrent.contains("magnet"), "{torrent}");
+        let magnet = mac_refusal(status(false, true), -54, 0).unwrap();
+        assert!(magnet.contains("magnet links (error -54)"), "{magnet}");
+        assert!(!magnet.contains("Finder"), "{magnet}");
+    }
+
+    #[test]
+    fn an_accepted_change_is_waited_for_and_a_refused_one_is_not() {
+        let status = |magnet, torrent| Status { magnet, torrent };
+        // Read `answers` in turn (the last one from then on) and count the pauses.
+        let settle = |magnet, torrent, answers: &[Status]| {
+            let mut reads = 0;
+            let mut pauses = 0;
+            let after = settled_status(
+                magnet,
+                torrent,
+                5,
+                || {
+                    reads += 1;
+                    Ok(answers[(reads - 1).min(answers.len() - 1)])
+                },
+                || pauses += 1,
+            )
+            .unwrap();
+            (after, pauses)
+        };
+        let (none, magnet_only, both) = (
+            status(false, false),
+            status(true, false),
+            status(true, true),
+        );
+        assert_eq!(settle(0, 0, &[both]), (both, 0), "nothing to wait for");
+        assert_eq!(settle(0, 0, &[none, magnet_only, both]), (both, 2));
+        assert_eq!(
+            settle(0, -54, &[none, magnet_only]),
+            (magnet_only, 1),
+            "a refused change will not come"
+        );
+        assert_eq!(settle(-54, -50, &[none]), (none, 0));
+        assert_eq!(settle(0, 0, &[none]), (none, 5), "gives up");
+        assert!(settled_status(0, 0, 5, || Err("no".to_owned()), || ()).is_err());
+    }
+
+    #[test]
+    fn the_mac_bundle_declares_the_torrent_type() {
+        let script = include_str!("../../../tools/bundle-macos.sh");
+        assert!(script.contains("<key>UTImportedTypeDeclarations</key>"));
+        assert!(script.contains(
+            "<key>LSItemContentTypes</key><array><string>org.bittorrent.torrent</string></array>"
+        ));
     }
 
     // ---- Linux --------------------------------------------------------------------------------
